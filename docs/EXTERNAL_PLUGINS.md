@@ -69,3 +69,19 @@ Legacy prototype tool names are deliberately not installed as aliases.
 ## Verified integration status (2026-11-13)
 
 An isolated Core instance on a random loopback port successfully loaded the independent `miodesk-dsh` process, exposed only its four explicitly permitted namespaced MCP tools, read a real DSH Session's two human-facing messages, verified a completed native turn and deduplicated a replay through Core's write-gated path. The production Core on port 8787 remains unchanged and does not load the new plugin. A rotation-aware DSH credential broker and review of opt-in privileges remain prerequisites for unattended rollout.
+
+
+## Single-host opt-in rollout (2026-11-23)
+
+A Core build from `feat/external-mcp-plugins` has been deployed to one trusted
+Linux user service on port 8787, preserving the OpenAI Secure Tunnel. Its
+owner-only manifest exposes only the `dsh` plugin's four daily-use tools.
+The initial Core catalog comparison and successful native DSH API read passed
+against DSH `0.2.2-rc.1`. The external plugin's write gate is explicitly
+enabled only for `dsh__send_message`; `dsh__cancel_execution` remains absent.
+The DSH pairing file is published by the standalone startup bridge
+(documented in the plugin repository) rather than scraped from the journal.
+
+This update supersedes the 2026-11-13 note above that production Core was
+unchanged. Other installations still default to `[plugins].enabled=false`.
+Backups, rollback conditions and tested states are recorded in the RFC.

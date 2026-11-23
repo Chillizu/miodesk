@@ -169,3 +169,55 @@ The independent connector (`Chillizu/miodesk-dsh` commit `9a72ed7`) passed a rea
 - Both test Session records were archived, the disposable Workspace was deleted, transient API credentials and temporary Core config were removed, and the isolated Core was stopped. The original miodesk and DSH systemd user services remain active. **The production miodesk service was not rebuilt, restarted or enabled for external plugins.**
 
 Operational follow-up: implement owner-only automatic pairing/credential rotation across DSH restarts; review the trust boundary and opt-in write grant before production enablement. Never use persistent journal scraping as the credential strategy.
+
+
+## 2026-11-23 — Opt-in Core deployment and DSH 0.2.2-rc.1 acceptance
+
+The independent adapter (`Chillizu/miodesk-dsh`) was retested against
+installed `@deepseek-ai/dsh@0.2.2-rc.1` after the original `0.2.1-rc.5`
+acceptance. This validation used the **same** live DSH Web Host but created a
+separate disposable Workspace and Session; it never submitted messages to
+existing long-term Sessions.
+
+- An owner-only DSH Web process wrapper now captures that process's freshly
+  emitted launch token directly from stdout, atomically publishes a 0600 file
+  within a 0700 directory, redacts forwarded logs, and clears its token when
+  the process exits. It does **not** scrape or depend on journal history.
+  Process lifecycle and credential privacy were unit-tested using a fake child.
+- With no recent Session cache writes observed before the maintenance action,
+  `dsh-web.service` was restarted once under that wrapper. Its original
+  loopback address `127.0.0.1:3080` remained valid; unauthenticated calls
+  still returned 401. The resulting private credential successfully paired
+  with the independent connector.
+- `list_sessions`, `get_session`, and `get_execution_status` passed on
+  real native DSH read-only data without echoing user message text.
+- A separate, temporary Core instance with an explicit `send_message` write
+  grant submitted to the disposable Session. The host accepted it, the same
+  idempotency key deduplicated a second invocation, the status progressed
+  `running → completed`, and a human-facing two-message transcript contained
+  the exact answer `MIODESK_DSH_20261123_OK`.
+- A production Core binary was built from this external-plugin feature branch,
+  tested in isolation with a copied config, then switched onto the existing
+  user systemd `miodesk.service` at `127.0.0.1:8787` with rollback protection.
+  Core's panel HTML/JS/CSS/logo hashes were unchanged. Its connected MCP
+  catalog has **16 tools**: eleven previously exposed tools (including enabled
+  Code Mode), `plugins_status`, and the four DSH verbs. The single DSH manifest
+  grants read to discovery/inspection/status and write only to `send_message`.
+  `cancel_execution` is *not* registered.
+- After the switch, the actual production MCP endpoint passed tool discovery,
+  `plugins_status` and live DSH `list_sessions`. The DSH and OpenAI tunnel
+  services remained active. Test Sessions were archived; the test Workspace
+  registration and temporary Core instances/credential fixtures were removed.
+
+Operator backups and rollback script live privately under
+`~/.local/state/miodesk-dsh/install-2026-11-23`. The source change remains
+in the **draft** external-plugin PR until reviewed; enabling the feature on
+one trusted machine is not a declaration of stable public API compatibility.
+Do not log credentials, bypass DSH authorization, or treat the stdio plugin
+process as an OS sandbox.
+
+Remaining limitations: stricter idle enforcement requires atomic native
+admission in DSH; a durable progress cursor and detailed wait/model/tool phases
+need further work; real DSH restart failure injection and general plugin sandbox
+isolation are not yet covered. New ChatGPT clients may need their MCP tool
+inventory refreshed to discover the additional names.
