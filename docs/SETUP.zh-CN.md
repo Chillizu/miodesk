@@ -225,3 +225,7 @@ Core 工具不依赖其管理 socket。
 
 更多：[ChatGPT 连接说明](CHATGPT.md)、
 [安全边界](SECURITY.zh-CN.md)、[README 中文](../README.zh-CN.md)。
+
+### 旧隧道配置迁移
+
+不再内置管理 Cloudflare、ngrok、Tailscale 或 auto 自动探测。旧配置仍可读取，本地 Core 不受影响；远程 connect 会拒绝旧值。请明确选择 local、openai 或自行管理 HTTPS 的 custom 模式。旧 connect --timeout 参数同步移除。

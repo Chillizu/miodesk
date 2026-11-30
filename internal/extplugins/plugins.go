@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,15 +34,18 @@ type Manifest struct {
 	Tools   []Grant  `json:"tools"`
 }
 type Tool struct {
-	PluginID string
-	Name     string
-	Grant    Grant
-	Source   *mcp.Tool
-	Session  *mcp.ClientSession
+	PluginID     string
+	Name         string
+	Grant        Grant
+	Source       *mcp.Tool
+	Session      *mcp.ClientSession
+	disconnected *atomic.Bool
 }
 type Plugin struct {
-	ID    string   `json:"id"`
-	Tools []string `json:"tools"`
+	ID           string   `json:"id"`
+	Tools        []string `json:"tools"`
+	State        string   `json:"state"`
+	disconnected *atomic.Bool
 }
 type Manager struct {
 	mu       sync.Mutex
@@ -139,8 +143,14 @@ func Load(ctx context.Context, directory string, allowWrites bool) *Manager {
 		slog.Warn("plugin_directory_unreadable")
 		return mgr
 	}
+	bootCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	ids := map[string]bool{}
 	for _, entry := range entries {
+		if bootCtx.Err() != nil {
+			slog.Warn("plugin_startup_budget_exhausted")
+			break
+		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
@@ -154,7 +164,7 @@ func Load(ctx context.Context, directory string, allowWrites bool) *Manager {
 			continue
 		}
 		ids[manifest.ID] = true
-		mgr.loadOne(ctx, manifest)
+		mgr.loadOne(bootCtx, manifest)
 	}
 	return mgr
 }
@@ -208,7 +218,8 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 		seenCursors[page.NextCursor] = true
 		cursor = page.NextCursor
 	}
-	exported := Plugin{ID: m.ID}
+	disconnected := &atomic.Bool{}
+	exported := Plugin{ID: m.ID, State: "connected", disconnected: disconnected}
 	for _, g := range m.Tools {
 		t := byName[g.Name]
 		if t == nil {
@@ -226,7 +237,7 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 			slog.Warn("plugin_tool_name_collision", "plugin", m.ID, "tool", g.Name)
 			continue
 		}
-		mgr.Tools = append(mgr.Tools, Tool{PluginID: m.ID, Name: exposed, Grant: g, Source: t, Session: session})
+		mgr.Tools = append(mgr.Tools, Tool{PluginID: m.ID, Name: exposed, Grant: g, Source: t, Session: session, disconnected: disconnected})
 		exported.Tools = append(exported.Tools, exposed)
 	}
 	if len(exported.Tools) == 0 {
@@ -237,6 +248,10 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 	mgr.Plugins = append(mgr.Plugins, exported)
 	mgr.sessions = append(mgr.sessions, session)
 	keep = true
+	go func() {
+		_ = session.Wait()
+		disconnected.Store(true)
+	}()
 }
 
 // An empty, non-nil environment is required: nil would inherit all parent variables.
@@ -262,6 +277,17 @@ func (mgr *Manager) hasAlias(name string) bool {
 	return false
 }
 
+// Status reports the current transport state without contacting the plugin.
+func (mgr *Manager) Status() []Plugin {
+	out := append([]Plugin(nil), mgr.Plugins...)
+	for i := range out {
+		if out[i].disconnected != nil && out[i].disconnected.Load() {
+			out[i].State = "disconnected"
+		}
+	}
+	return out
+}
+
 func (mgr *Manager) Close() {
 	mgr.mu.Lock()
 	sessions := mgr.sessions
@@ -270,12 +296,20 @@ func (mgr *Manager) Close() {
 	for _, s := range sessions {
 		_ = s.Close()
 	}
+	for _, p := range mgr.Plugins {
+		if p.disconnected != nil {
+			p.disconnected.Store(true)
+		}
+	}
 }
 
 // Call forwards only allowlisted tools. Both the manifest grant and the
 // plugin's advertised read-only hint are checked before read tool exposure.
 // This checks declared behavior, NOT process isolation: review plugin source.
 func (t Tool) Call(ctx context.Context, args json.RawMessage) (*mcp.CallToolResult, error) {
+	if t.disconnected != nil && t.disconnected.Load() {
+		return nil, errors.New("external plugin disconnected; restart Core to reconnect")
+	}
 	if len(args) > 64<<10 {
 		return nil, errors.New("plugin arguments exceed 64 KiB")
 	}

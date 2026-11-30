@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -105,6 +106,10 @@ func TestPluginFixture(t *testing.T) {
 	mcp.AddTool(srv, &mcp.Tool{Name: "scan", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, struct{}, error) {
 		return nil, struct{}{}, nil
 	})
+	mcp.AddTool(srv, &mcp.Tool{Name: "crash", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, struct{}, error) {
+		os.Exit(7)
+		return nil, struct{}{}, nil
+	})
 	if err := srv.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		os.Exit(1)
 	}
@@ -129,12 +134,23 @@ func TestPluginRetainsOnlyUsableSessions(t *testing.T) {
 				t.Fatalf("sessions=%d plugins=%d tools=%d want=%d", len(mgr.sessions), len(mgr.Plugins), len(mgr.Tools), want)
 			}
 			if want == 1 {
+				if mgr.Status()[0].State != "connected" {
+					t.Fatal("plugin not connected")
+				}
 				if _, err := mgr.Tools[0].Call(t.Context(), nil); err != nil {
 					t.Fatal(err)
 				}
 			}
 			mgr.Close()
 			mgr.Close()
+			if want == 1 {
+				if mgr.Status()[0].State != "disconnected" {
+					t.Fatal("plugin still connected")
+				}
+				if _, err := mgr.Tools[0].Call(t.Context(), nil); err == nil {
+					t.Fatal("disconnected call succeeded")
+				}
+			}
 			if len(mgr.sessions) != 0 {
 				t.Fatal("sessions retained after close")
 			}
@@ -151,5 +167,31 @@ func TestPluginEnvironmentNeverInheritsImplicitly(t *testing.T) {
 	got := pluginEnv(func(k string) (string, bool) { v, ok := values[k]; return v, ok })
 	if len(got) != 2 || got[0] != "HOME=/fixture" || got[1] != "XDG_DATA_HOME=/data" {
 		t.Fatalf("unexpected environment: %#v", got)
+	}
+}
+
+func TestPluginUnexpectedDisconnect(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &Manager{}
+	defer mgr.Close()
+	mgr.loadOne(t.Context(), Manifest{ID: "fixture", Command: exe, Args: []string{"-test.run=^TestPluginFixture$", "--", "miodesk-fixture"}, Tools: []Grant{{Name: "crash", Permission: "read"}, {Name: "scan", Permission: "read"}}})
+	if len(mgr.Tools) != 2 {
+		t.Fatalf("unexpected tools: %d", len(mgr.Tools))
+	}
+	if _, err := mgr.Tools[0].Call(t.Context(), nil); err == nil {
+		t.Fatal("crashed call succeeded")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for mgr.Status()[0].State != "disconnected" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if mgr.Status()[0].State != "disconnected" {
+		t.Fatal("disconnect not observed")
+	}
+	if _, err := mgr.Tools[1].Call(t.Context(), nil); err == nil {
+		t.Fatal("disconnected call succeeded")
 	}
 }

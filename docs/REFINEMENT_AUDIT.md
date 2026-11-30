@@ -73,3 +73,30 @@ HTTP server with Code Mode enabled exposed all eleven native/experimental
 tool declarations identical to the running production endpoint, and passed
 write/read/list/search/Code Mode/exec/delete smoke checks. Production services
 were left alone. Cross-platform runtime behavior remains untested.
+
+## Third pass — transport retirement and connection reliability
+
+Operator approved removal of the legacy third-party tunnel implementations.
+Removed internal/tunnel entirely, preserving local MCP, the independent OpenAI
+tunnel-client and custom externally managed HTTPS ingress. Retired selectors
+remain parseable but cannot start a connection; no silent config migration.
+Keep the command compatibility shim until a later version.
+
+Connection fixes: validate custom URL before credentials are persisted, omit
+bearer secrets from terminal output, distinguish external URL from verified
+readiness, preserve foreground tunnel failure before context cancellation,
+serialize non-file CLI output writers, and correct separate tunnel service hints.
+
+Plugin host: shared 20-second startup context budget in addition to individual
+6-second discovery deadline (cleanup and filesystem operations are not covered
+by a hard wall-clock bound). Report live transport disconnect in plugins_status,
+fail fast after disconnect, record tool-level errors correctly. Never auto-replay
+writes. Automatic restart, hot reload, application-level readiness and failure
+inventory for plugins that did not load remain future work.
+
+Full go vet and race-enabled suite passed. An isolated release-parameter build
+(20,427,015 bytes, Linux amd64) rejected ngrok connect while local Core served
+normally, preserved all eleven native/experimental MCP tool declarations
+exactly, and detected a genuine fixture stdio child crash without losing Core
+status or exec capability. Foreground OpenAI failure covered by a local stub;
+real tunnel and DSH services were not modified or restarted.

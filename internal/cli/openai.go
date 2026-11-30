@@ -669,9 +669,10 @@ func runOpenAIConnect(cfg *config.Config, ws *workspace.Workspace, stdout, stder
 	go func() { tunnelDone <- waitOpenAITunnel(ctx, settings, stdout, stderr) }()
 	select {
 	case err = <-tunnelDone:
+		wasCancelled := ctx.Err() != nil
 		stop()
 		serveErr := <-serveDone
-		if err != nil && ctx.Err() == nil {
+		if err != nil && !wasCancelled {
 			errf(stderr, "tunnel-client: %v", err)
 			return 1
 		}

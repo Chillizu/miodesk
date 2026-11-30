@@ -1,32 +1,27 @@
 package cli
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
+	"net"
+	"net/url"
 	"os"
-	"os/signal"
-	"syscall"
+	"strings"
 
 	"github.com/Chillizu/miodesk/internal/config"
 	"github.com/Chillizu/miodesk/internal/server"
-	"github.com/Chillizu/miodesk/internal/tunnel"
 	"github.com/Chillizu/miodesk/internal/workspace"
 )
 
-// runConnect starts the local MCP server and exposes it through a tunnel
-// provider. Missing tunnel binaries degrade to a clear error with
-// alternatives — a tunnel is never a hidden requirement.
+// runConnect supports OpenAI or an externally managed HTTPS endpoint.
 func runConnect(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("connect", stderr)
 	providerFlag := fs.String("provider", "", "optional connection: openai or custom endpoint (default from config)")
 	urlFlag := fs.String("url", "", "public endpoint URL (required for --provider custom)")
 	portFlag := fs.Int("port", 0, "local listen port (default: from config, 0 = random)")
-	timeoutFlag := fs.Int("timeout", 30, "seconds to wait for the public endpoint")
 	unsafeFlag := fs.Bool("unsafe-remote", false, "EXPLICIT: expose the MCP endpoint without authentication (development only)")
 	if help, err := parseFlags(fs, args); help {
 		return 0
@@ -49,6 +44,13 @@ func runConnect(args []string, stdout, stderr io.Writer) int {
 	}
 	if providerName == "" {
 		providerName = "local"
+	}
+	switch providerName {
+	case "openai", "custom", "local":
+	default:
+		errf(stderr, "unsupported connection %q; use openai, local, or custom", providerName)
+		hintf(stderr, "manage third-party tunnels separately and use --provider custom --url https://…")
+		return 2
 	}
 	if providerName == "local" {
 		errf(stderr, "no tunnel is configured; use `miodesk serve` for local MCP")
@@ -74,7 +76,7 @@ func runConnect(args []string, stdout, stderr io.Writer) int {
 	if portSet {
 		cfg.Server.Port = *portFlag
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateCore(); err != nil {
 		errf(stderr, "%v", err)
 		return 1
 	}
@@ -96,17 +98,20 @@ func runConnect(args []string, stdout, stderr io.Writer) int {
 		return runOpenAIConnect(cfg, ws, stdout, stderr, portOverride)
 	}
 
-	// A tunnel is by definition a remote entrance: it must never open
-	// unauthenticated unless the operator explicitly opted in.
-	if providerName != "local" {
-		mode, err := resolveRemoteAuth(cfg, *unsafeFlag)
-		if err != nil {
-			errf(stderr, "%v", err)
-			hintf(stderr, "let miodesk generate a token (default), or accept the risk with --unsafe-remote")
-			return 1
-		}
-		cfg.Remote.Mode = mode
+	// Validate the externally managed endpoint before changing credentials or
+	// starting a local server. miodesk never creates or probes that endpoint.
+	endpoint, err := customEndpoint(*urlFlag)
+	if err != nil {
+		errf(stderr, "%v", err)
+		return 2
 	}
+	mode, err := resolveRemoteAuth(cfg, *unsafeFlag)
+	if err != nil {
+		errf(stderr, "%v", err)
+		hintf(stderr, "configure token authentication, or explicitly accept --unsafe-remote")
+		return 1
+	}
+	cfg.Remote.Mode = mode
 
 	s := server.New(cfg, ws)
 	defer s.Close()
@@ -120,60 +125,45 @@ func runConnect(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 
-	provider, err := tunnel.Detect(providerName)
-	if err != nil {
-		ln.Close()
-		errf(stderr, "%v", err)
-		if h, ok := err.(interface{ Hint() string }); ok {
-			hintf(stderr, "%s", h.Hint())
-		}
-		return 1
-	}
-
-	ep, err := provider.Start(ctx, tunnel.Options{
-		LocalURL:       s.URL(),
-		CustomURL:      *urlFlag,
-		TimeoutSeconds: *timeoutFlag,
-	})
-	if err != nil {
-		ln.Close()
-		errf(stderr, "%v", err)
-		hintf(stderr, "check `miodesk tunnel doctor`, or provide your own HTTPS endpoint with `--provider custom --url https://…`")
-		return 1
-	}
-	slog.Info("tunnel_ready", "provider", ep.Provider, "endpoint", ep.URL)
-
 	okf(stdout, "local server: %s", s.URL())
-	okf(stdout, "public endpoint (%s): %s", ep.Provider, ep.URL)
+	infof(stdout, "external endpoint (not managed or verified by miodesk): %s", endpoint)
 	switch s.AccessMode() {
 	case server.AccessToken:
 		okf(stdout, "access: token authentication")
 		infof(stdout, "clients must send: Authorization: Bearer <token>")
-		infof(stdout, "token (stored in the config, printed once): %s", cfg.Remote.Token)
+		infof(stdout, "retrieve the bearer token locally from the private config file")
 		warnf(stdout, "ChatGPT connectors cannot use static bearer tokens; prefer a client that sends Authorization headers")
 	case server.AccessUnsafe:
 		warnf(stdout, "access: UNSAFE — no authentication; anyone with the URL can read and modify the workspace")
 		warnf(stdout, "keep this exposure short-lived and stop it when done")
 	}
-	infof(stdout, "MCP endpoint: %s", ep.MCPURL())
+	infof(stdout, "MCP endpoint: %s", endpoint+"/mcp")
 	infof(stdout, "press Ctrl-C to stop")
 
-	serveErr := s.Serve(ctx, ln)
-	if err := provider.Stop(); err != nil {
-		slog.Warn("tunnel_stop_error", "provider", ep.Provider, "error", err.Error())
-		warnf(stderr, "%v", err)
-	} else {
-		slog.Info("tunnel_stopped", "provider", ep.Provider)
-	}
-	if serveErr != nil {
-		errf(stderr, "%v", serveErr)
+	if err := s.Serve(ctx, ln); err != nil {
+		errf(stderr, "%v", err)
 		return 1
 	}
 	okf(stdout, "stopped")
 	return 0
+}
+
+// customEndpoint validates a base URL without echoing potentially secret input.
+func customEndpoint(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("custom URL must be an HTTPS base endpoint without credentials, query, or fragment")
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	loopback := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
+	if !strings.EqualFold(u.Scheme, "https") && !(strings.EqualFold(u.Scheme, "http") && loopback) {
+		return "", fmt.Errorf("custom URL must use HTTPS (HTTP is allowed only for loopback development endpoints)")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 // resolveRemoteAuth returns the access mode for a remote entrance. A remote
@@ -294,7 +284,7 @@ func tunnelDoctor(stdout, stderr io.Writer) int {
 	} else if cfg.Tunnel.Provider == "local" {
 		infof(stdout, "local mode: no remote endpoint")
 	} else {
-		infof(stdout, "legacy connection mode preserved: %s", cfg.Tunnel.Provider)
+		warnf(stdout, "unsupported connection %q; use openai, local, or custom", cfg.Tunnel.Provider)
 	}
 	infof(stdout, "remote clients require an HTTPS endpoint; local MCP clients need none")
 	return 0

@@ -299,5 +299,7 @@ and secrets.
 Existing configurations are not silently rewritten from another connection
 mode. A fresh `miodesk setup` uses local-only MCP by default; an older config is
 preserved until you explicitly provide `--tunnel-id` or edit its connection
-settings. Legacy provider values remain readable for compatibility, but they
-are not part of the primary onboarding path.
+settings. Cloudflare, ngrok, Tailscale and auto detection are retired. Existing values
+remain readable; local Core continues to work, but remote connect refuses them.
+Choose local, OpenAI or an externally managed custom HTTPS endpoint explicitly.
+The old connect --timeout flag is removed with provider discovery.

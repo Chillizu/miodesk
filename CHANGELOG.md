@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Removed built-in Cloudflare, ngrok, Tailscale and auto-discovery tunnel providers.
+  Local MCP and independent OpenAI Secure Tunnel remain; custom HTTPS ingress is
+  externally managed. Old provider settings remain readable but fail remote
+  connect with migration guidance. Removed the now-unused connect --timeout flag.
+- Custom connect validates URLs before credential changes, does not print bearer
+  tokens, and identifies external ingress as unverified. Foreground OpenAI
+  tunnel failures are reported rather than mistaken for cancellation.
+- External plugin discovery has a shared startup context budget and reports
+  transport disconnects in plugins_status. Failed calls are not auto-replayed.
+
 - Added a local-only `/panel/` dashboard with logo-coordinated light/dark/system
   themes, responsive connection cards, tool usage and readable filtered logs.
   Core, Bridge authorization and Tunnel readiness are shown separately.

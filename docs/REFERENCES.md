@@ -129,9 +129,7 @@ Format: topic → URL → version → used by → decision → checked.
 - Checked: 2026-09-23
 
 Public onboarding intentionally exposes OpenAI Secure MCP Tunnel as the
-default connection. The legacy provider implementations listed below remain
-for compatibility and tests; they are not enumerated by the primary setup
-flow.
+default connection. The legacy third-party adapters were removed in the refinement pass; see Git history for their implementation references.
 
 ## OpenAI Codex unified exec
 
@@ -201,36 +199,6 @@ flow.
   alone never updates systemd units. Installation writes + `daemon-reload` but
   never enables either unit implicitly.
 - Checked: 2026-10-09 (isolated systemctl-stub lifecycle regression; no live unit migration)
-
-## Legacy public tunnel adapters
-
-The following implementation references are retained for compatibility with
-older configurations and tests. They are not part of the public default setup
-or the primary CLI's connection discovery.
-
-### Cloudflare Tunnel (quick tunnel)
-
-- URL: https://developers.cloudflare.com/tunnel/setup/index.md (found via https://developers.cloudflare.com/tunnel/llms.txt)
-- Version: current docs, checked 2026-09-06
-- Used by: `internal/tunnel` (cloudflare provider)
-- Decision: quick tunnel = `cloudflared tunnel --url http://localhost:<port>` — no account, prints a random `https://<rand>.trycloudflare.com` URL which miodesk parses from output. Documented limits: 200 concurrent requests, no SSE. Named tunnels are out of scope for v1.
-- Checked: 2026-09-06
-
-### ngrok agent
-
-- URLs: https://ngrok.com/docs/share-localhost/quickstart.md , https://ngrok.com/docs/gateway/agent/config/v3/ (found via https://ngrok.com/docs/llms.txt)
-- Version: current docs, checked 2026-09-06
-- Used by: `internal/tunnel` (ngrok provider)
-- Decision: `ngrok http <port>` requires an authtoken (`ngrok config check` is the availability probe). Public URL comes from the local web interface/API: `web_addr` is documented as "Network address to bind on for serving the local web interface and api" (default 127.0.0.1:4040) — miodesk binds it to a private port via CLI flags mirroring the documented config keys (`--log stdout --log-format=json --web-addr 127.0.0.1:<free>`) and polls `<web_addr>/api/tunnels` for `public_url`.
-- Checked: 2026-09-06
-
-### Tailscale Funnel
-
-- URL: https://tailscale.com/docs/reference/tailscale-cli/funnel (found via https://tailscale.com/docs/features/tailscale-funnel)
-- Version: CLI syntax ≥1.52, checked 2026-09-07
-- Used by: `internal/tunnel` (tailscale provider)
-- Decision: `tailscale funnel --bg http://127.0.0.1:<port>`; public URL read from `tailscale funnel status` (plain-text fallback). Funnel listener ports are restricted to 443/8443/10000 and availability (HTTPS enabled, ACLs) varies by tailnet — probe at runtime, never assume. Teardown: `tailscale funnel http://127.0.0.1:<port> off`; if that fails, hint `tailscale funnel reset` (resets everything, so never run it automatically).
-- Checked: 2026-09-07
 
 ## ChatGPT Apps (plugins / Apps SDK)
 

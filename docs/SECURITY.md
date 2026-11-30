@@ -80,7 +80,8 @@ setup sequence.
 
 An operator-owned public ingress, such as `miodesk connect --provider custom`,
 is a remote entrance and requires token authentication by default: a 256-bit
-token is generated automatically, stored in `config.toml`, and printed once.
+token is generated automatically when needed and stored in the private
+`config.toml`; connect does not print the token.
 Clients must send `Authorization: Bearer <token>` on every request. If
 `[remote].mode` is explicitly set to `"local"`, connect refuses to open a
 remote entrance at all.

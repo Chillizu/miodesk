@@ -44,7 +44,10 @@ func registerExternalTools(s *Server) {
 			result, e := t.Call(ctx, req.Params.Arguments)
 			if e != nil {
 				err = e
-				return nil, fmt.Errorf("plugin invocation failed (%s)", t.Name)
+				return nil, fmt.Errorf("plugin invocation failed (%s); check plugins_status before retrying", t.Name)
+			}
+			if result.IsError {
+				err = fmt.Errorf("plugin returned an error")
 			}
 			return result, nil
 		})
@@ -54,7 +57,7 @@ func registerExternalTools(s *Server) {
 	// credentials are deliberately excluded.
 	mcp.AddTool(s.mcp, &mcp.Tool{
 		Name: "plugins_status", Title: "External MCP plugins",
-		Description: "List trusted, opted-in external MCP plugin IDs and exported tool names. Does not expose process commands or secrets.",
+		Description: "List trusted external MCP plugin IDs, exported tools and connection state. Does not expose process commands or secrets.",
 		Annotations: ann(true, false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
 		done := s.beginTool(ctx, "plugins_status")
@@ -63,7 +66,7 @@ func registerExternalTools(s *Server) {
 			Kind        string `json:"kind"`
 			Plugins     any    `json:"plugins"`
 			AllowWrites bool   `json:"allow_writes"`
-		}{"plugins", s.external.Plugins, s.cfg.Plugins.AllowWrites}, nil
+		}{"plugins", s.external.Status(), s.cfg.Plugins.AllowWrites}, nil
 	})
 	s.tools = append(s.tools, ToolInfo{Name: "plugins_status", Description: "List enabled external MCP plugin IDs and exported tools"})
 }
