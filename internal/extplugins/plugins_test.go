@@ -1,11 +1,13 @@
 package extplugins
 
 import (
+	"context"
 	"encoding/json"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestManifestGrantsAndPermissions(t *testing.T) {
@@ -91,5 +93,51 @@ func TestNamespacedToolAliasesMustBeUnique(t *testing.T) {
 	}
 	if manager.hasAlias("a__other") {
 		t.Fatal("different tool name rejected")
+	}
+}
+
+// Run a real stdio server in a child test process; no external dependencies.
+func TestPluginFixture(t *testing.T) {
+	if len(os.Args) == 0 || os.Args[len(os.Args)-1] != "miodesk-fixture" {
+		return
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "scan", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, struct{}, error) {
+		return nil, struct{}{}, nil
+	})
+	if err := srv.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func TestPluginRetainsOnlyUsableSessions(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"missing", "scan"} {
+		t.Run(name, func(t *testing.T) {
+			mgr := &Manager{}
+			defer mgr.Close()
+			mgr.loadOne(t.Context(), Manifest{ID: "fixture", Command: exe, Args: []string{"-test.run=^TestPluginFixture$", "--", "miodesk-fixture"}, Tools: []Grant{{Name: name, Permission: "read"}}})
+			want := 0
+			if name == "scan" {
+				want = 1
+			}
+			if len(mgr.sessions) != want || len(mgr.Plugins) != want || len(mgr.Tools) != want {
+				t.Fatalf("sessions=%d plugins=%d tools=%d want=%d", len(mgr.sessions), len(mgr.Plugins), len(mgr.Tools), want)
+			}
+			if want == 1 {
+				if _, err := mgr.Tools[0].Call(t.Context(), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mgr.Close()
+			mgr.Close()
+			if len(mgr.sessions) != 0 {
+				t.Fatal("sessions retained after close")
+			}
+		})
 	}
 }

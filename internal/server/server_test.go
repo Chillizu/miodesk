@@ -1355,3 +1355,11 @@ func TestMCPStatusWithoutAppsUI(t *testing.T) {
 		t.Error("status tool should declare an outputSchema")
 	}
 }
+
+func recentEditDiffBytes(records []EditRecord) int {
+	total := 0
+	for i := range records {
+		total += editFilesDiffBytes(records[i].Files)
+	}
+	return total
+}

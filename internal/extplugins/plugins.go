@@ -180,9 +180,15 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 		slog.Warn("plugin_connect_failed", "plugin", m.ID, "reason", err.Error())
 		return
 	}
-	mgr.sessions = append(mgr.sessions, session)
+	keep := false
+	defer func() {
+		if !keep {
+			_ = session.Close()
+		}
+	}()
 	byName := map[string]*mcp.Tool{}
 	var cursor string
+	seenCursors := map[string]bool{}
 	for {
 		page, err := session.ListTools(bootCtx, &mcp.ListToolsParams{Cursor: cursor})
 		if err != nil {
@@ -192,14 +198,19 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 		for _, t := range page.Tools {
 			byName[t.Name] = t
 		}
-		if page.NextCursor == "" {
-			break
-		}
-		cursor = page.NextCursor
 		if len(byName) > 256 {
 			slog.Warn("plugin_too_many_tools", "plugin", m.ID)
 			return
 		}
+		if page.NextCursor == "" {
+			break
+		}
+		if seenCursors[page.NextCursor] || len(seenCursors) >= 256 {
+			slog.Warn("plugin_invalid_pagination", "plugin", m.ID)
+			return
+		}
+		seenCursors[page.NextCursor] = true
+		cursor = page.NextCursor
 	}
 	exported := Plugin{ID: m.ID}
 	for _, g := range m.Tools {
@@ -222,8 +233,14 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 		mgr.Tools = append(mgr.Tools, Tool{PluginID: m.ID, Name: exposed, Grant: g, Source: t, Session: session})
 		exported.Tools = append(exported.Tools, exposed)
 	}
+	if len(exported.Tools) == 0 {
+		slog.Warn("plugin_no_exported_tools", "plugin", m.ID)
+		return
+	}
 	sort.Strings(exported.Tools)
 	mgr.Plugins = append(mgr.Plugins, exported)
+	mgr.sessions = append(mgr.sessions, session)
+	keep = true
 }
 func grantMatchesTool(g Grant, t *mcp.Tool) bool {
 	return g.Permission == "write" || (t.Annotations != nil && t.Annotations.ReadOnlyHint)

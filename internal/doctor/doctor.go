@@ -96,6 +96,7 @@ func Run(cfgPath string, cfg *config.Config, cfgErr error) Report {
 
 	srv := server.New(cfg, ws)
 	registered := srv.Tools()
+	srv.Close()
 	names := make([]string, 0, len(registered))
 	for _, t := range registered {
 		names = append(names, t.Name)

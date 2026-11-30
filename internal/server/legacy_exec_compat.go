@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -40,6 +41,7 @@ func legacyCommandCompatibility(next http.Handler) http.Handler {
 
 		if rewritten, legacyName, ok := rewriteLegacyToolCall(body); ok {
 			body = rewritten
+			slog.Info("legacy_exec_used", "tool", legacyName)
 			if target := legacyToolTarget(legacyName); target != "" {
 				r = r.WithContext(context.WithValue(r.Context(), legacyToolContextKey{}, legacyName))
 				r.Header.Set("Mcp-Name", target)

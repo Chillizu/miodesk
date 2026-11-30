@@ -109,6 +109,7 @@ func runConnect(args []string, stdout, stderr io.Writer) int {
 	}
 
 	s := server.New(cfg, ws)
+	defer s.Close()
 	ln, err := s.Listen()
 	if err != nil {
 		errf(stderr, "%v", err)
