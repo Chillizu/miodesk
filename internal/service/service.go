@@ -151,11 +151,6 @@ func InstallTunnel(clientPath, profileDir, profile string) error {
 	return systemctl("daemon-reload")
 }
 
-// writeUnit is retained for focused server-unit tests.
-func writeUnit(binPath, path string) error {
-	return writeUnitContent(UnitContent(binPath), path, ".miodesk.service-*")
-}
-
 func writeUnitContent(content, path, pattern string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

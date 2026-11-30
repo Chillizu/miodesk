@@ -69,11 +69,6 @@ func normalizeTimeout(t int) int {
 // tailscale needs funnel enabled for the tailnet.
 var networkProviders = []string{"cloudflare", "ngrok", "tailscale"}
 
-// Names returns every provider name miodesk knows, including local/custom.
-func Names() []string {
-	return []string{"local", "cloudflare", "ngrok", "tailscale", "custom"}
-}
-
 // Get returns one provider by name.
 func Get(name string) (Provider, error) {
 	switch name {
@@ -99,25 +94,6 @@ type Detection struct {
 	Name      string `json:"name"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
-}
-
-// DetectAll probes every provider, including local and custom.
-func DetectAll() []Detection {
-	all := []Detection{{Name: "local", Available: true}, {Name: "custom", Available: true}}
-	for _, name := range networkProviders {
-		p, err := Get(name)
-		if err != nil {
-			continue
-		}
-		d := Detection{Name: name}
-		if reason := p.Available(); reason != nil {
-			d.Reason = reason.Error()
-		} else {
-			d.Available = true
-		}
-		all = append(all, d)
-	}
-	return all
 }
 
 // Detect resolves a provider choice. "auto" probes network providers in

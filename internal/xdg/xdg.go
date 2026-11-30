@@ -21,9 +21,6 @@ func DataDir() (string, error) { return resolve("XDG_DATA_HOME", ".local/share")
 // $XDG_STATE_HOME, fallback ~/.local/state.
 func StateDir() (string, error) { return resolve("XDG_STATE_HOME", ".local/state") }
 
-// CacheDir holds disposable caches. $XDG_CACHE_HOME, fallback ~/.cache.
-func CacheDir() (string, error) { return resolve("XDG_CACHE_HOME", ".cache") }
-
 func resolve(env, fallback string) (string, error) {
 	if v := os.Getenv(env); v != "" {
 		if !filepath.IsAbs(v) {

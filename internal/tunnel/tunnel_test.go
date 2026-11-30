@@ -98,34 +98,24 @@ func TestLocalProvider(t *testing.T) {
 	}
 }
 
-func TestDetectAllShape(t *testing.T) {
-	// lookPath is stubbed so the test does not depend on the host's binaries.
+func TestDetectProvidersWithoutBinaries(t *testing.T) {
 	restore := stubLookPath(t, map[string]string{})
 	defer restore()
-
-	all := DetectAll()
-	if len(all) != 5 {
-		t.Fatalf("detections = %d, want 5", len(all))
-	}
-	names := map[string]bool{}
-	for _, d := range all {
-		names[d.Name] = true
-	}
-	for _, want := range []string{"local", "custom", "cloudflare", "ngrok", "tailscale"} {
-		if !names[want] {
-			t.Errorf("missing detection for %q: %v", want, all)
-		}
-	}
-	for _, d := range all {
-		if d.Name == "local" || d.Name == "custom" {
-			if !d.Available {
-				t.Errorf("%s must always be available", d.Name)
+	for _, name := range []string{"local", "custom", "cloudflare", "ngrok", "tailscale"} {
+		t.Run(name, func(t *testing.T) {
+			provider, err := Get(name)
+			if err != nil || provider.Name() != name {
+				t.Fatalf("Get(%s): %v", name, err)
 			}
-		} else if d.Available {
-			t.Errorf("%s must be unavailable without binaries", d.Name)
-		} else if d.Reason == "" {
-			t.Errorf("%s must explain why it is unavailable", d.Name)
-		}
+			_, err = Detect(name)
+			if name == "local" || name == "custom" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil {
+				t.Fatal("expected explicit provider to be unavailable")
+			}
+		})
 	}
 }
 

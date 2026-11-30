@@ -248,3 +248,12 @@ func TestSplitLines(t *testing.T) {
 		t.Errorf("splitLines = %v", got)
 	}
 }
+
+// DiffLines is a test-only shortcut for default diff budgets.
+func DiffLines(oldText, newText string) []DiffGroup {
+	if oldText == newText {
+		return nil
+	}
+	groups, _ := DiffLinesBounded(oldText, newText, maxDiffLines, maxDiffBytes)
+	return groups
+}

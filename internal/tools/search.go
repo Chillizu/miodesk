@@ -85,13 +85,7 @@ func Search(ctx context.Context, ws *workspace.Workspace, in SearchInput) (*Sear
 	if err != nil {
 		return nil, err
 	}
-	limit := in.MaxResults
-	if limit <= 0 {
-		limit = DefaultSearchLimit
-	}
-	if limit > MaxSearchLimit {
-		limit = MaxSearchLimit
-	}
+	limit := boundedDefault(in.MaxResults, DefaultSearchLimit, MaxSearchLimit)
 
 	if rg := rgPath(); rg != "" {
 		return searchRipgrep(ctx, rg, ws, path, in, limit)

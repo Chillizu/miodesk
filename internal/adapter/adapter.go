@@ -18,9 +18,7 @@ var invocationLabels = map[string]struct{ invoking, invoked string }{
 }
 
 // ToolMeta returns the lightweight invocation labels for supported tools.
-func ToolMeta(name string) map[string]any { return invocationMeta(name) }
-
-func invocationMeta(name string) map[string]any {
+func ToolMeta(name string) map[string]any {
 	labels, ok := invocationLabels[name]
 	if !ok {
 		return nil
@@ -76,7 +74,7 @@ func statusTool() *mcp.Tool {
 			"additionalProperties": false,
 		},
 	}
-	tool.SetMeta(invocationMeta("status"))
+	tool.SetMeta(ToolMeta("status"))
 	return tool
 }
 

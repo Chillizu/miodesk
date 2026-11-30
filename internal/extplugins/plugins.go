@@ -164,11 +164,7 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 	// Do not give external processes the Core's tunnel/runtime credentials or
 	// shell environment by inheritance. Plugin-specific secrets use protected
 	// files owned by that plugin, never environment injection.
-	for _, key := range []string{"HOME", "USER", "PATH", "LANG", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
-		if value, ok := os.LookupEnv(key); ok {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-	}
+	cmd.Env = pluginEnv(os.LookupEnv)
 	cmd.Stderr = os.Stderr
 	// The plugin inherits the current OS permissions, but not stdin/stdout
 	// access beyond the MCP pipes owned by CommandTransport.
@@ -242,6 +238,18 @@ func (mgr *Manager) loadOne(ctx context.Context, m Manifest) {
 	mgr.sessions = append(mgr.sessions, session)
 	keep = true
 }
+
+// An empty, non-nil environment is required: nil would inherit all parent variables.
+func pluginEnv(lookup func(string) (string, bool)) []string {
+	env := []string{}
+	for _, key := range []string{"HOME", "USER", "PATH", "LANG", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		if value, ok := lookup(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
 func grantMatchesTool(g Grant, t *mcp.Tool) bool {
 	return g.Permission == "write" || (t.Annotations != nil && t.Annotations.ReadOnlyHint)
 }

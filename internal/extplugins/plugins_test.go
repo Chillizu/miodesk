@@ -141,3 +141,15 @@ func TestPluginRetainsOnlyUsableSessions(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginEnvironmentNeverInheritsImplicitly(t *testing.T) {
+	empty := pluginEnv(func(string) (string, bool) { return "", false })
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("expected explicit empty environment: %#v", empty)
+	}
+	values := map[string]string{"HOME": "/fixture", "XDG_DATA_HOME": "/data", "PRIVATE_TOKEN": "not-for-child"}
+	got := pluginEnv(func(k string) (string, bool) { v, ok := values[k]; return v, ok })
+	if len(got) != 2 || got[0] != "HOME=/fixture" || got[1] != "XDG_DATA_HOME=/data" {
+		t.Fatalf("unexpected environment: %#v", got)
+	}
+}

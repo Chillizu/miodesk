@@ -82,7 +82,6 @@ type CodeMode struct {
 	Enabled bool `toml:"enabled"`
 }
 
-// Panel holds optional local diagnostics references, never runtime credentials.
 // Plugins configures external, explicitly trusted stdio MCP servers.
 // Executables run with miodesk's OS permissions. Disabled by default.
 type Plugins struct {
@@ -91,6 +90,7 @@ type Plugins struct {
 	AllowWrites bool   `toml:"allow_writes"`
 }
 
+// Panel holds optional local diagnostics references, never runtime credentials.
 type Panel struct {
 	TunnelSocket string `toml:"tunnel_socket"`
 }

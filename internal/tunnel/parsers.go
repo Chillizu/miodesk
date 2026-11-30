@@ -8,11 +8,7 @@ import (
 
 // parseCloudflaredURL finds the quick-tunnel URL cloudflared prints.
 func parseCloudflaredURL(output string) string {
-	m := cloudflaredURL.FindString(output)
-	if m == "" {
-		return ""
-	}
-	return m
+	return cloudflaredURL.FindString(output)
 }
 
 // parseNgrokTunnels extracts the public URL from the ngrok local API's

@@ -18,12 +18,8 @@ func registerExternalTools(s *Server) {
 		slog.Info("plugin_loaded", "plugin", p.ID, "tools", len(p.Tools))
 	}
 	for _, t := range s.external.Tools {
-		t := t // capture the particular tool
 		source := t.Source
 		readonly := t.Grant.Permission == "read"
-		destructive := !readonly
-		open := false
-		idempotent := readonly
 		schema := source.InputSchema
 		if schema == nil {
 			schema = map[string]any{"type": "object"}
@@ -33,9 +29,7 @@ func registerExternalTools(s *Server) {
 			Title:       source.Title,
 			Description: fmt.Sprintf("External MCP plugin %s: %s", t.PluginID, source.Description),
 			InputSchema: schema,
-			Annotations: &mcp.ToolAnnotations{
-				ReadOnlyHint: readonly, DestructiveHint: &destructive, OpenWorldHint: &open, IdempotentHint: idempotent,
-			},
+			Annotations: ann(readonly, !readonly, false, readonly),
 		}
 		s.mcp.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			finish := s.beginTool(ctx, t.Name)

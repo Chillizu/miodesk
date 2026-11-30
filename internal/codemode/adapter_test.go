@@ -137,3 +137,13 @@ func TestSourceLengthBound(t *testing.T) {
 		t.Fatalf("unbounded source admitted: %v", err)
 	}
 }
+
+// Run is a test-only in-process convenience wrapper. Production uses RunIsolated.
+func Run(ctx context.Context, ws *workspace.Workspace, source string) (*Output, error) {
+	if ws == nil {
+		return nil, errors.New("codemode: workspace required")
+	}
+	return RunWithDispatch(ctx, source, func(ctx context.Context, name string, args json.RawMessage) (any, error) {
+		return Dispatch(ctx, ws, name, args)
+	})
+}

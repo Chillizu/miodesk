@@ -7,7 +7,7 @@ import (
 
 func TestFallbackWhenEnvUnset(t *testing.T) {
 	t.Setenv("HOME", "/home/u")
-	for _, e := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+	for _, e := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
 		t.Setenv(e, "")
 	}
 	want := filepath.Join("/home/u", ".config", "miodesk")
@@ -23,9 +23,6 @@ func TestFallbackWhenEnvUnset(t *testing.T) {
 	}
 	if got, _ := StateDir(); got != filepath.Join("/home/u", ".local/state", "miodesk") {
 		t.Errorf("StateDir = %q", got)
-	}
-	if got, _ := CacheDir(); got != filepath.Join("/home/u", ".cache", "miodesk") {
-		t.Errorf("CacheDir = %q", got)
 	}
 }
 
