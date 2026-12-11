@@ -28,6 +28,7 @@ import (
 	"github.com/Chillizu/miodesk/internal/codemode"
 	"github.com/Chillizu/miodesk/internal/config"
 	"github.com/Chillizu/miodesk/internal/contextstore"
+	"github.com/Chillizu/miodesk/internal/extplugins"
 	"github.com/Chillizu/miodesk/internal/logging"
 	"github.com/Chillizu/miodesk/internal/tools"
 	"github.com/Chillizu/miodesk/internal/workspace"
@@ -52,12 +53,14 @@ func newHTTPServer(handler http.Handler, readTimeout time.Duration) *http.Server
 
 // Server hosts miodesk's MCP tools for HTTP and stdio clients.
 type Server struct {
-	cfg     *config.Config
-	ws      *workspace.Workspace
-	mcp     *mcp.Server
-	tools   []ToolInfo
-	port    atomic.Int32
-	started time.Time
+	closeOnce sync.Once
+	external  *extplugins.Manager
+	cfg       *config.Config
+	ws        *workspace.Workspace
+	mcp       *mcp.Server
+	tools     []ToolInfo
+	port      atomic.Int32
+	started   time.Time
 
 	// Real runtime stats: calls per tool since process start.
 	statsMu sync.Mutex
@@ -127,6 +130,10 @@ func New(cfg *config.Config, ws *workspace.Workspace) *Server {
 	}
 	s.auth = auth
 
+	if cfg.Plugins.Enabled {
+		s.external = extplugins.Load(context.Background(), cfg.Plugins.Directory, cfg.Plugins.AllowWrites)
+	}
+
 	s.mcp = mcp.NewServer(
 		&mcp.Implementation{
 			Name:        "miodesk",
@@ -139,11 +146,7 @@ func New(cfg *config.Config, ws *workspace.Workspace) *Server {
 		},
 	)
 	registerTools(s)
-	adapter.RegisterStatus(s.mcp, func(ctx context.Context) (out any, err error) {
-		finish := s.beginTool(ctx, "status")
-		defer func() { finish(err) }()
-		return s.MCPStatus(), nil
-	})
+	registerExternalTools(s)
 	return s
 }
 
@@ -199,6 +202,7 @@ func (s *Server) recordEdits(files []tools.EditFileResult) {
 	for len(s.edits) > maxRecentEdits || s.editBytes > maxRecentEditBytes {
 		oldest := len(s.edits) - 1
 		s.editBytes -= editFilesDiffBytes(s.edits[oldest].Files)
+		s.edits[oldest] = EditRecord{}
 		s.edits = s.edits[:oldest]
 	}
 }
@@ -259,14 +263,6 @@ func cloneEditFilesForHistory(src []tools.EditFileResult) []tools.EditFileResult
 		}
 	}
 	return dst
-}
-
-func recentEditDiffBytes(records []EditRecord) int {
-	total := 0
-	for i := range records {
-		total += editFilesDiffBytes(records[i].Files)
-	}
-	return total
 }
 
 func editFilesDiffBytes(files []tools.EditFileResult) int {
@@ -330,153 +326,130 @@ func (s *Server) MCPStatus() MCPStatus {
 	}
 }
 
-func registerTools(s *Server) {
-	s.tools = []ToolInfo{
-		{Name: "read", Description: "Read a text file inside the workspace"},
-		{Name: "search", Description: "Search file contents inside the workspace"},
-		{Name: "list", Description: "List directory entries inside the workspace"},
-		{Name: "write", Description: "Create or overwrite a file inside the workspace"},
-		{Name: "edit", Description: "Apply atomic text edits to workspace files"},
-		{Name: "delete", Description: "Delete a file, symlink, or directory inside the workspace"},
-		{Name: "exec_command", Description: "Run a command and return output or a resumable session"},
-		{Name: "write_stdin", Description: "Resume, poll, write to, or cancel an exec session"},
-		{Name: "context", Description: "Maintain cross-session rolling handoffs and checkpoints"},
-		{Name: "status", Description: "Server status data"},
-	}
-	if s.cfg.CodeMode.Enabled {
-		s.tools = append(s.tools, ToolInfo{Name: "code", Description: "EXPERIMENTAL: compose read-only tools in a bounded JavaScript worker"})
-	}
-
-	// Every annotation is set explicitly: ChatGPT reads these hints to decide
-	// how to frame tool calls.
-	// Optional rich UI metadata comes from the adapter; tools stay
-	// host-agnostic. Native-first tools receive no template metadata.
-	declared := func(name string, t *mcp.Tool) *mcp.Tool {
-		if meta := adapter.ToolMeta(name); meta != nil {
-			t.SetMeta(meta)
+// nativeHandler adapts ordinary Core operations to the typed MCP SDK handler.
+// Operations with special logging requirements stay explicit.
+func nativeHandler[I, O any](s *Server, name string, run func(context.Context, I) (*O, error)) func(context.Context, *mcp.CallToolRequest, I) (*mcp.CallToolResult, *O, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in I) (_ *mcp.CallToolResult, out *O, err error) {
+		finish := s.beginTool(ctx, name)
+		defer func() { finish(err) }()
+		out, err = run(ctx, in)
+		if err != nil {
+			return nil, nil, err
 		}
-		return t
+		return nil, out, nil
 	}
+}
 
-	mcp.AddTool(s.mcp, declared("read", &mcp.Tool{
+// addNative keeps the local inventory in sync with the MCP declaration.
+func addNative[I, O any](s *Server, description string, tool *mcp.Tool, handler mcp.ToolHandlerFor[I, O]) {
+	if meta := adapter.ToolMeta(tool.Name); meta != nil {
+		tool.SetMeta(meta)
+	}
+	mcp.AddTool(s.mcp, tool, handler)
+	s.tools = append(s.tools, ToolInfo{Name: tool.Name, Description: description})
+}
+
+func registerTools(s *Server) {
+	addNative(s, "Read a text file inside the workspace", &mcp.Tool{
 		Name:        "read",
 		Title:       "Read file",
 		Description: "Read one known text file. Use offset (1-based line) and limit to fetch a focused window, including lines beyond the first 512 KiB; a single response is capped at 512 KiB. truncated=true means more content remains after the window.",
 		Annotations: ann(true, false, false, true),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.ReadInput) (result *mcp.CallToolResult, output *tools.ReadOutput, err error) {
-		finish := s.beginTool(ctx, "read")
-		defer func() { finish(err) }()
-		out, err := tools.Read(ctx, s.ws, in)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, out, nil
-	})
-	mcp.AddTool(s.mcp, declared("search", &mcp.Tool{
+	}, nativeHandler(s, "read", func(ctx context.Context, in tools.ReadInput) (*tools.ReadOutput, error) {
+		return tools.Read(ctx, s.ws, in)
+	}))
+	addNative(s, "Search file contents inside the workspace", &mcp.Tool{
 		Name:        "search",
 		Title:       "Search file contents",
 		Description: "Find literal text (NOT a regex) in workspace files. Returns workspace-relative file paths, 1-based line numbers, and bounded snippets; max_results limits matches. Use read for surrounding lines, or exec_command with rg for regex searches. Engine and truncation are reported.",
 		Annotations: ann(true, false, false, true),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.SearchInput) (result *mcp.CallToolResult, output *tools.SearchOutput, err error) {
-		finish := s.beginTool(ctx, "search")
-		defer func() { finish(err) }()
-		out, err := tools.Search(ctx, s.ws, in)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, out, nil
-	})
-	mcp.AddTool(s.mcp, declared("list", &mcp.Tool{
+	}, nativeHandler(s, "search", func(ctx context.Context, in tools.SearchInput) (*tools.SearchOutput, error) {
+		return tools.Search(ctx, s.ws, in)
+	}))
+	addNative(s, "List directory entries inside the workspace", &mcp.Tool{
 		Name:        "list",
 		Title:       "List directory",
 		Description: "Explore files and directories, not file contents. Entries have workspace-relative paths directly reusable by read/edit; depth and limit bound traversal. truncated=true means entries may be omitted due to limit or unreadable subtrees.",
 		Annotations: ann(true, false, false, true),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.ListInput) (result *mcp.CallToolResult, output *tools.ListOutput, err error) {
-		finish := s.beginTool(ctx, "list")
-		defer func() { finish(err) }()
-		out, err := tools.List(ctx, s.ws, in)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, out, nil
-	})
-	mcp.AddTool(s.mcp, declared("write", &mcp.Tool{
+	}, nativeHandler(s, "list", func(ctx context.Context, in tools.ListInput) (*tools.ListOutput, error) {
+		return tools.List(ctx, s.ws, in)
+	}))
+	addNative(s, "Create or overwrite a file inside the workspace", &mcp.Tool{
 		Name:        "write",
 		Title:       "Write file",
 		Description: "Create or overwrite a file inside the workspace. Parent directories are only created when create_dirs is set.",
 		Annotations: ann(false, true, false, true),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.WriteInput) (result *mcp.CallToolResult, output *tools.WriteOutput, err error) {
-		finish := s.beginTool(ctx, "write")
-		defer func() { finish(err) }()
-		out, err := tools.Write(ctx, s.ws, in)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, out, nil
-	})
-	mcp.AddTool(s.mcp, declared("edit", &mcp.Tool{
+	}, nativeHandler(s, "write", func(ctx context.Context, in tools.WriteInput) (*tools.WriteOutput, error) {
+		return tools.Write(ctx, s.ws, in)
+	}))
+	addNative(s, "Apply atomic text edits to workspace files", &mcp.Tool{
 		Name:        "edit",
 		Title:       "Edit file",
 		Description: "Make minimal, verified edits to existing workspace files. Exact old text must occur once unless replace_all=true; range edits require 1-based lines and matching expected content. All operations validate together before atomic file writes; do not guess stale text.",
 		Annotations: ann(false, true, false, true),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.EditInput) (result *mcp.CallToolResult, output *tools.EditOutput, err error) {
-		finish := s.beginTool(ctx, "edit")
-		defer func() { finish(err) }()
+	}, nativeHandler(s, "edit", func(ctx context.Context, in tools.EditInput) (*tools.EditOutput, error) {
 		out, err := tools.Edit(ctx, s.ws, in)
-		if err != nil {
-			return nil, nil, err
+		if err == nil {
+			s.recordEdits(out.Files)
 		}
-		s.recordEdits(out.Files)
-		return nil, out, nil
-	})
-	mcp.AddTool(s.mcp, declared("delete", &mcp.Tool{
+		return out, err
+	}))
+	addNative(s, "Delete a file, symlink, or directory inside the workspace", &mcp.Tool{
 		Name:        "delete",
 		Title:       "Delete path",
 		Description: "Delete a file, symlink, or directory inside the workspace. Non-empty directories require recursive=true.",
 		Annotations: ann(false, true, false, false),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.DeleteInput) (result *mcp.CallToolResult, output *tools.DeleteOutput, err error) {
-		finish := s.beginTool(ctx, "delete")
-		defer func() { finish(err) }()
-		out, err := tools.Delete(ctx, s.ws, in)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, out, nil
-	})
-	mcp.AddTool(s.mcp, declared("exec_command", &mcp.Tool{
+	}, nativeHandler(s, "delete", func(ctx context.Context, in tools.DeleteInput) (*tools.DeleteOutput, error) {
+		return tools.Delete(ctx, s.ws, in)
+	}))
+	addNative(s, "Run a command and return output or a resumable session", &mcp.Tool{
 		Name:        "exec_command",
 		Title:       "Run command",
 		Description: "Run a shell command with the current user's permissions from a workspace-contained working directory (workdir defaults to workspace root; each call is independent). Uses /bin/sh -c on Unix or cmd /c on Windows; commands are not confined by an OS filesystem sandbox. Finishes inline within yield_time_ms or returns session_id for write_stdin. Set tty=true only for interactive programs. Output is incremental, capped at 1 MiB per session; truncated=true warns of omitted output.",
 		Annotations: ann(false, true, true, false),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.ExecCommandInput) (result *mcp.CallToolResult, output *tools.UnifiedExecOutput, err error) {
-		finish := s.beginTool(ctx, "exec_command")
-		defer func() { finish(err) }()
+	}, nativeHandler(s, "exec_command", func(ctx context.Context, in tools.ExecCommandInput) (*tools.UnifiedExecOutput, error) {
 		applyLegacyExecDefaults(ctx, &in)
-		out, err := tools.ExecCommand(ctx, s.ws, s.commands, in)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, out, nil
-	})
-	mcp.AddTool(s.mcp, declared("write_stdin", &mcp.Tool{
+		return tools.ExecCommand(ctx, s.ws, s.commands, in)
+	}))
+	addNative(s, "Resume, poll, write to, or cancel an exec session", &mcp.Tool{
 		Name:        "write_stdin",
 		Title:       "Resume command",
 		Description: "Use only with session_id from exec_command to receive NEW output, poll, or send input. chars omitted or empty polls; nonempty chars writes raw input. A literal Ctrl-C cancels pipe sessions; in a TTY it is terminal input. Exit code means the command finished; truncated=true signals incomplete captured output.",
 		Annotations: ann(false, true, true, false),
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in tools.WriteStdinInput) (result *mcp.CallToolResult, output *tools.UnifiedExecOutput, err error) {
-		finish := s.beginTool(ctx, "write_stdin")
-		defer func() { finish(err) }()
+	}, nativeHandler(s, "write_stdin", func(ctx context.Context, in tools.WriteStdinInput) (*tools.UnifiedExecOutput, error) {
 		applyLegacyWriteStdinDefaults(ctx, &in)
-		out, err := tools.WriteStdin(ctx, s.commands, in)
-		if err != nil {
-			return nil, nil, err
+		return tools.WriteStdin(ctx, s.commands, in)
+	}))
+	contextSchema, err := jsonschema.For[contextstore.Input](nil)
+	if err != nil {
+		panic(fmt.Sprintf("generate context input schema: %v", err))
+	}
+	// The MCP SDK validates against this schema before Input.UnmarshalJSON can
+	// read the retired active_reasoning alias; keep only the top-level object
+	// open, then let the strict custom decoder reject all other unknown names.
+	contextSchema.AdditionalProperties = &jsonschema.Schema{}
+	addNative(s, "Maintain cross-session rolling handoffs and checkpoints", &mcp.Tool{
+		Name:        "context",
+		Title:       "Manage working context",
+		Description: "Maintain a small cross-session rolling handoff. update upserts the active state, checkpoint freezes a milestone, resume returns the latest active handoff, and list discovers available context ids. approach_summary should be a concise summary of the current approach and rationale. For update/checkpoint, clear_fields clears selected scalar fields and takes precedence over values supplied in the same request. working_directory is only a pointer to where the work lives inside the workspace; it does not change the miodesk workspace root.",
+		Annotations: ann(false, false, false, false),
+		InputSchema: contextSchema,
+	}, nativeHandler(s, "context", func(ctx context.Context, in contextstore.Input) (*contextstore.Output, error) {
+		if s.contexts == nil {
+			return nil, fmt.Errorf("context store unavailable: %w", s.contextErr)
 		}
-		return nil, out, nil
+		return s.contexts.Apply(s.ws, in)
+	}))
+	s.tools = append(s.tools, ToolInfo{Name: "status", Description: "Server status data"})
+	adapter.RegisterStatus(s.mcp, func(ctx context.Context) (out any, err error) {
+		finish := s.beginTool(ctx, "status")
+		defer func() { finish(err) }()
+		return s.MCPStatus(), nil
 	})
 	// This is a Core feature, not a Tunnel feature. Disabled installations
 	// keep the original ten-tool surface and do not launch JS workers.
 	if s.cfg.CodeMode.Enabled {
-		mcp.AddTool(s.mcp, declared("code", &mcp.Tool{
+		addNative(s, "EXPERIMENTAL: compose read-only tools in a bounded JavaScript worker", &mcp.Tool{
 			Name:        "code",
 			Title:       "Code Mode (Experimental, read-only)",
 			Description: "EXPERIMENTAL opt-in Linux-only Code Mode for composing read-only MCP tools, NOT Codex's V8 host. Supply source as a JavaScript async arrow function. Available APIs: tools.read({path,offset,limit}), tools.search({query,path,max_results,case_sensitive}) [literal text], tools.list({path,depth,limit}). Return a small JSON value rather than a transcript; the result is {kind:'code',value,calls}. No shell, write, network or Node.js APIs; not a complete OS sandbox. Maximum 16 tool calls, 2 seconds of JS execution. Example: async () => { const x=await tools.search({query:'TODO'}); return x.matches.slice(0,5); }",
@@ -493,7 +466,7 @@ func registerTools(s *Server) {
 				"required":             []string{"kind", "value", "calls"},
 				"additionalProperties": false,
 			},
-		}), func(ctx context.Context, req *mcp.CallToolRequest, in codemode.Input) (result *mcp.CallToolResult, output *codemode.Output, err error) {
+		}, func(ctx context.Context, req *mcp.CallToolRequest, in codemode.Input) (result *mcp.CallToolResult, output *codemode.Output, err error) {
 			finish := s.beginTool(ctx, "code")
 			// JavaScript exceptions are user-controlled strings and can embed
 			// workspace contents. Return the diagnostic to the caller but never
@@ -512,32 +485,6 @@ func registerTools(s *Server) {
 			return nil, out, nil
 		})
 	}
-	contextSchema, err := jsonschema.For[contextstore.Input](nil)
-	if err != nil {
-		panic(fmt.Sprintf("generate context input schema: %v", err))
-	}
-	// The MCP SDK validates against this schema before Input.UnmarshalJSON can
-	// read the retired active_reasoning alias; keep only the top-level object
-	// open, then let the strict custom decoder reject all other unknown names.
-	contextSchema.AdditionalProperties = &jsonschema.Schema{}
-	mcp.AddTool(s.mcp, declared("context", &mcp.Tool{
-		Name:        "context",
-		Title:       "Manage working context",
-		Description: "Maintain a small cross-session rolling handoff. update upserts the active state, checkpoint freezes a milestone, resume returns the latest active handoff, and list discovers available context ids. approach_summary should be a concise summary of the current approach and rationale. For update/checkpoint, clear_fields clears selected scalar fields and takes precedence over values supplied in the same request. working_directory is only a pointer to where the work lives inside the workspace; it does not change the miodesk workspace root.",
-		Annotations: ann(false, false, false, false),
-		InputSchema: contextSchema,
-	}), func(ctx context.Context, req *mcp.CallToolRequest, in contextstore.Input) (result *mcp.CallToolResult, output *contextstore.Output, err error) {
-		finish := s.beginTool(ctx, "context")
-		defer func() { finish(err) }()
-		if s.contexts == nil {
-			return nil, nil, fmt.Errorf("context store unavailable: %w", s.contextErr)
-		}
-		out, err := s.contexts.Apply(s.ws, in)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, out, nil
-	})
 }
 
 // ann builds ToolAnnotations with every hint set explicitly. The bool
@@ -741,6 +688,17 @@ func (s *Server) Listen() (net.Listener, error) {
 	return ln, nil
 }
 
+// Close releases resources acquired by New, even if no transport was started.
+// A Server is single-use; repeated calls to Close are safe.
+func (s *Server) Close() {
+	s.closeOnce.Do(func() {
+		s.commands.Shutdown()
+		if s.external != nil {
+			s.external.Close()
+		}
+	})
+}
+
 // Serve runs the HTTP server until ctx is cancelled, then shuts down
 // gracefully. The state file lives exactly as long as the server does.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -753,7 +711,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 
 	select {
 	case err := <-serveErr:
-		s.commands.Shutdown()
+		s.Close()
 		s.clearState()
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("server_exit", "error", err.Error())
@@ -763,7 +721,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = hs.Shutdown(shutCtx)
-		s.commands.Shutdown()
+		s.Close()
 		s.clearState()
 		slog.Info("server_stopped", "reason", "context_cancelled")
 		return nil
@@ -773,7 +731,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // RunStdio serves MCP over stdin/stdout for local clients. Protocol messages
 // use stdout; anything human-facing must go to stderr.
 func (s *Server) RunStdio(ctx context.Context) error {
-	defer s.commands.Shutdown()
+	defer s.Close()
 	slog.Info("server_started", "transport", "stdio", "access_mode", s.AccessMode())
 	err := s.mcp.Run(ctx, &mcp.StdioTransport{})
 	if err != nil {

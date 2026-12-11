@@ -57,20 +57,8 @@ func List(ctx context.Context, ws *workspace.Workspace, in ListInput) (*ListOutp
 		return nil, fmt.Errorf("list: %s is not a directory", ws.Rel(path))
 	}
 
-	depth := in.Depth
-	if depth <= 0 {
-		depth = DefaultListDepth
-	}
-	if depth > MaxListDepth {
-		depth = MaxListDepth
-	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = DefaultListLimit
-	}
-	if limit > MaxListLimit {
-		limit = MaxListLimit
-	}
+	depth := boundedDefault(in.Depth, DefaultListDepth, MaxListDepth)
+	limit := boundedDefault(in.Limit, DefaultListLimit, MaxListLimit)
 
 	out := &ListOutput{Kind: "list", Path: ws.Rel(path), Entries: []Entry{}}
 	// filepath.WalkDir never follows symlinks, so a symlinked directory is

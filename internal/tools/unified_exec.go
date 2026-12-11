@@ -58,7 +58,7 @@ func ExecCommand(ctx context.Context, ws *workspace.Workspace, manager *Manager,
 		return nil, fmt.Errorf("exec_command: %w", err)
 	}
 
-	wait := time.Duration(clampMilliseconds(in.YieldTimeMS, defaultExecYieldMS, maxExecYieldMS)) * time.Millisecond
+	wait := time.Duration(boundedDefault(in.YieldTimeMS, defaultExecYieldMS, maxExecYieldMS)) * time.Millisecond
 	if err := manager.waitFor(ctx, sessionID, wait); err != nil {
 		_ = manager.Cancel(sessionID)
 		return nil, fmt.Errorf("exec_command: %w", err)
@@ -101,7 +101,7 @@ func WriteStdin(ctx context.Context, manager *Manager, in WriteStdinInput) (*Uni
 		}
 	}
 
-	wait := time.Duration(clampMilliseconds(in.YieldTimeMS, defaultWriteYieldMS, maxWriteYieldMS)) * time.Millisecond
+	wait := time.Duration(boundedDefault(in.YieldTimeMS, defaultWriteYieldMS, maxWriteYieldMS)) * time.Millisecond
 	if err := manager.waitFor(ctx, in.SessionID, wait); err != nil {
 		return nil, fmt.Errorf("write_stdin: %w", err)
 	}
@@ -128,14 +128,12 @@ func (m *Manager) sessionOutput(sessionID int) (*UnifiedExecOutput, error) {
 	return out, nil
 }
 
-func clampMilliseconds(value, fallback, max int) int {
+// boundedDefault uses a fallback for nonpositive input and caps positive input.
+func boundedDefault(value, fallback, ceiling int) int {
 	if value <= 0 {
 		return fallback
 	}
-	if value > max {
-		return max
-	}
-	return value
+	return min(value, ceiling)
 }
 
 func timeoutSeconds(timeoutMS int) int {
@@ -143,8 +141,5 @@ func timeoutSeconds(timeoutMS int) int {
 		return defaultCommandTimeoutSeconds
 	}
 	maxMS := maxCommandTimeoutSeconds * 1000
-	if timeoutMS > maxMS {
-		timeoutMS = maxMS
-	}
-	return (timeoutMS + 999) / 1000
+	return (min(timeoutMS, maxMS) + 999) / 1000
 }

@@ -197,6 +197,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	s := server.New(cfg, ws)
+	defer s.Close()
 
 	if *stdioFlag {
 		// Protocol traffic owns stdout; the [INFO] line goes to stderr.

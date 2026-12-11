@@ -89,8 +89,8 @@ func TestWriteUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeUnit("/usr/local/bin/miodesk", path); err != nil {
-		t.Fatalf("writeUnit: %v", err)
+	if err := writeUnitContent(UnitContent("/usr/local/bin/miodesk"), path, ".miodesk.service-*"); err != nil {
+		t.Fatalf("writeUnitContent: %v", err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

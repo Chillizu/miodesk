@@ -202,13 +202,7 @@ func exitCodeOf(p *procHandle) int {
 }
 
 func normalizeCommandTimeout(t int) int {
-	if t <= 0 {
-		return defaultCommandTimeoutSeconds
-	}
-	if t > maxCommandTimeoutSeconds {
-		return maxCommandTimeoutSeconds
-	}
-	return t
+	return boundedDefault(t, defaultCommandTimeoutSeconds, maxCommandTimeoutSeconds)
 }
 
 // limitedBuffer captures up to max bytes and flags truncation beyond that.
@@ -239,7 +233,7 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 func (l *limitedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return string(append([]byte(nil), l.buf.Bytes()...))
+	return l.buf.String()
 }
 
 func (l *limitedBuffer) Truncated() bool {
@@ -255,7 +249,7 @@ func (l *limitedBuffer) StringFrom(offset int) (string, int) {
 		offset = 0
 	}
 	data := l.buf.Bytes()
-	return string(append([]byte(nil), data[offset:]...)), len(data)
+	return string(data[offset:]), len(data)
 }
 
 func (p *procHandle) consumeOutput() string {

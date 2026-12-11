@@ -42,16 +42,6 @@ var invalidUTF8JSONSize = func() int {
 	return len(encoded) - 2                          // Exclude the JSON quotes.
 }()
 
-// DiffLines computes standard bounded change groups between two file
-// contents. Identical inputs yield no groups.
-func DiffLines(oldText, newText string) []DiffGroup {
-	if oldText == newText {
-		return nil
-	}
-	groups, _ := DiffLinesBounded(oldText, newText, maxDiffLines, maxDiffBytes)
-	return groups
-}
-
 // DiffLinesBounded computes change groups while limiting input line work and
 // the JSON-encoded groups returned. The bool reports that some or all output
 // was omitted to stay within either budget.

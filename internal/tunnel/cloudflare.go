@@ -63,7 +63,7 @@ func (b *outputBuffer) Reset() {
 func (b *outputBuffer) String() string {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return string(append([]byte(nil), b.data...))
+	return string(b.data)
 }
 
 func (c *Cloudflare) Name() string { return "cloudflare" }

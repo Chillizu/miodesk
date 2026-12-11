@@ -95,17 +95,6 @@ func decodeArgs(raw json.RawMessage, out any) error {
 	return nil
 }
 
-// Run is an internal prototype convenience wrapper. The model-facing surface
-// uses RunIsolated, which moves all JS execution to a child process.
-func Run(ctx context.Context, ws *workspace.Workspace, source string) (*Output, error) {
-	if ws == nil {
-		return nil, errors.New("codemode: workspace required")
-	}
-	return RunWithDispatch(ctx, source, func(ctx context.Context, name string, args json.RawMessage) (any, error) {
-		return Dispatch(ctx, ws, name, args)
-	})
-}
-
 // RunWithDispatch must run exclusively on a dedicated JS worker when invoked
 // from remotely supplied MCP scripts. Goja by itself is not an OS sandbox.
 func RunWithDispatch(parent context.Context, source string, dispatch func(context.Context, string, json.RawMessage) (any, error)) (*Output, error) {
@@ -130,7 +119,6 @@ func RunWithDispatch(parent context.Context, source string, dispatch func(contex
 	calls, intermediate := 0, 0
 	namespace := vm.NewObject()
 	for _, name := range []string{"read", "search", "list"} {
-		toolName := name
 		if err := namespace.Set(name, func(call goja.FunctionCall) goja.Value {
 			if err := ctx.Err(); err != nil {
 				panic(vm.NewGoError(err))
@@ -143,7 +131,7 @@ func RunWithDispatch(parent context.Context, source string, dispatch func(contex
 				panic(vm.NewGoError(err))
 			}
 			calls++
-			value, err := dispatch(ctx, toolName, args)
+			value, err := dispatch(ctx, name, args)
 			if err != nil {
 				panic(vm.NewGoError(err))
 			}
