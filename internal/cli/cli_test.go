@@ -847,3 +847,112 @@ func TestDoctorSecurityDiagnostics(t *testing.T) {
 		t.Errorf("doctor should summarize warning readiness:\n%s", out)
 	}
 }
+
+func TestRetiredTunnelModesFailWithoutBreakingCore(t *testing.T) {
+	isolatedEnv(t)
+	cfg := config.Default()
+	cfg.Workspace.Root = t.TempDir()
+	cfg.Server.Port = 0
+	for _, name := range []string{"auto", "cloudflare", "ngrok", "tailscale"} {
+		cfg.Tunnel.Provider = name
+		path, err := config.Path()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ValidateCore() != nil || cfg.ValidateTunnel() == nil {
+			t.Fatalf("incorrect validation of %s", name)
+		}
+		code, _, stderr := run(t, "connect")
+		if code != 2 || !strings.Contains(stderr, "unsupported connection") {
+			t.Fatalf("%s: code=%d stderr=%s", name, code, stderr)
+		}
+		code, out, _ := run(t, "doctor")
+		if code != 0 || !strings.Contains(out, "unsupported mode") {
+			t.Fatalf("doctor: %d %s", code, out)
+		}
+	}
+}
+
+func TestCustomEndpointValidation(t *testing.T) {
+	for _, raw := range []string{"ftp://x", "http://demo.example.com", "https://user:private-secret@demo.example.com", "https://demo.example.com?token=private-secret", "https://demo.example.com?", "https://demo.example.com/#fragment", "not a url", "https://", "https://:443"} {
+		if _, err := customEndpoint(raw); err == nil || strings.Contains(err.Error(), "private-secret") {
+			t.Fatalf("invalid endpoint accepted or echoed: %v", err)
+		}
+	}
+	for _, raw := range []string{"http://127.0.0.1:8787", "http://[::1]:8787", "https://demo.example.com/base/"} {
+		if got, err := customEndpoint(raw); err != nil || got != strings.TrimRight(raw, "/") {
+			t.Fatalf("valid endpoint: %s %v", got, err)
+		}
+	}
+}
+
+func TestInvalidCustomEndpointDoesNotPersistCredentials(t *testing.T) {
+	isolatedEnv(t)
+	cfg := config.Default()
+	cfg.Workspace.Root = t.TempDir()
+	path, err := config.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := run(t, "connect", "--provider", "custom", "--url", "http://not-loopback.example")
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 2 || !bytes.Equal(before, after) {
+		t.Fatal("invalid endpoint changed configuration")
+	}
+}
+
+func TestForegroundOpenAIUnexpectedExitIsFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	isolatedEnv(t)
+	cfg := config.Default()
+	cfg.Tunnel.Provider = "openai"
+	cfg.Workspace.Root = t.TempDir()
+	cfg.Tunnel.OpenAI.TunnelID = "tunnel_0123456789abcdef0123456789abcdef"
+	cfg.Tunnel.OpenAI.ProfileDir = t.TempDir()
+	cfg.Tunnel.OpenAI.RuntimeKeyFile = filepath.Join(t.TempDir(), "key")
+	cfg.Tunnel.OpenAI.ClientPath = filepath.Join(t.TempDir(), "tunnel-client")
+	for _, item := range []struct {
+		path, contents string
+		mode           os.FileMode
+	}{
+		{cfg.Tunnel.OpenAI.RuntimeKeyFile, "fixture-only", 0600},
+		{filepath.Join(cfg.Tunnel.OpenAI.ProfileDir, "miodesk.yaml"), "fixture", 0600},
+		{cfg.Tunnel.OpenAI.ClientPath, "#!/bin/sh\nexit 7\n", 0700},
+	} {
+		if err := os.WriteFile(item.path, []byte(item.contents), item.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.Port = ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	path, err := config.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := run(t, "connect")
+	if code != 1 || !strings.Contains(stderr, "exit status 7") {
+		t.Fatalf("exit=%d stderr=%s", code, stderr)
+	}
+}

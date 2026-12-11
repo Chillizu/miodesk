@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	"github.com/Chillizu/miodesk/internal/codemode"
 	"github.com/Chillizu/miodesk/internal/config"
@@ -40,8 +41,30 @@ Set MIODESK_LOG=debug for verbose logging, or MIODESK_LOG_FORMAT=json for
 machine-readable diagnostic records on stderr.
 `
 
+// serializedWriter protects embedded callers that supply non-thread-safe writers.
+type serializedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (w serializedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.w.Write(p)
+}
+
 // Run executes one command and returns the process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	// os.File is concurrency-safe and can be passed directly to child processes.
+	// Other writers may be shared by CLI output, slog and subprocess pipes.
+	mu := &sync.Mutex{}
+	if _, ok := stdout.(*os.File); !ok {
+		stdout = serializedWriter{mu, stdout}
+	}
+	if _, ok := stderr.(*os.File); !ok {
+		stderr = serializedWriter{mu, stderr}
+	}
+
 	// Internal worker protocol must never write non-JSON output to stdout.
 	if len(args) == 1 && args[0] == "__codemode_worker" {
 		if err := codemode.ServeWorker(os.Stdin, stdout); err != nil {

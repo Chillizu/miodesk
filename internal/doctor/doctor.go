@@ -223,7 +223,7 @@ func checkTunnel(r *Report, cfg *config.Config) {
 		checkOpenAITunnel(r, cfg)
 		hint := "run `miodesk connect` for a foreground tunnel, or `miodesk service install` on Linux for a persistent tunnel"
 		if service.Supported() && service.TunnelInstalled() {
-			hint = "use `miodesk service status` to inspect the persistent tunnel"
+			hint = "use `miodesk tunnel service status` to inspect the persistent tunnel"
 		}
 		r.add("endpoint", StatusInfo,
 			"the local MCP server stays on loopback; tunnel-client provides the outbound OpenAI connection",
@@ -236,12 +236,7 @@ func checkTunnel(r *Report, cfg *config.Config) {
 	case "local":
 		r.add("tunnel", StatusInfo, "local mode: no remote endpoint")
 		r.add("endpoint", StatusInfo, "local MCP server only; no remote tunnel is configured")
-	default:
-		// Keep old provider configurations working, but do not make their
-		// machine-specific availability part of the primary doctor output.
-		r.add("tunnel", StatusInfo, "legacy connection mode preserved: "+cfg.Tunnel.Provider,
-			"use `miodesk setup --tunnel-id tunnel_…` to switch to OpenAI Secure MCP Tunnel")
-		r.add("endpoint", StatusInfo, "legacy connection mode; migrate to OpenAI Secure MCP Tunnel when ready")
+
 	}
 }
 

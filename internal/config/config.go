@@ -38,7 +38,7 @@ type Workspace struct {
 
 type Tunnel struct {
 	// Provider selects only optional, explicitly requested remote transport.
-	// A fresh installation is local; old configured providers are preserved.
+	// A fresh installation is local; unsupported old values remain readable.
 	Provider string       `toml:"provider"`
 	OpenAI   OpenAITunnel `toml:"openai"`
 }
@@ -275,9 +275,9 @@ func (c *Config) ValidateCore() error {
 // ValidateTunnel checks only the optional transport selector.
 func (c *Config) ValidateTunnel() error {
 	switch c.Tunnel.Provider {
-	case "openai", "auto", "local", "cloudflare", "ngrok", "tailscale", "custom":
+	case "openai", "local", "custom":
 	default:
-		return fmt.Errorf("tunnel.provider %q must be openai, auto, local, cloudflare, ngrok, tailscale, or custom", c.Tunnel.Provider)
+		return fmt.Errorf("tunnel.provider %q must be openai, local, or custom; manage other tunnels externally", c.Tunnel.Provider)
 	}
 	return nil
 }

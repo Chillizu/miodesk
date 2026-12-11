@@ -10,10 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Chillizu/miodesk/internal/buildinfo"
@@ -194,7 +192,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 	s := server.New(cfg, ws)
 	defer s.Close()
@@ -358,7 +356,7 @@ func printTunnelReadiness(w io.Writer, rep doctor.Report, cfg *config.Config) {
 	case "custom":
 		fmt.Fprintln(w, "  [INFO] remote connection: custom endpoint")
 	default:
-		fmt.Fprintf(w, "  [INFO] remote connection: legacy mode %s\n", cfg.Tunnel.Provider)
+		fmt.Fprintf(w, "  [WARN] remote connection: unsupported mode %s\n", cfg.Tunnel.Provider)
 	}
 }
 
@@ -800,7 +798,7 @@ func runLogs(args []string, stdout, stderr io.Writer) int {
 	var ctx context.Context
 	var stop context.CancelFunc
 	if *follow {
-		ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop = signalContext()
 	} else {
 		ctx, stop = context.WithTimeout(context.Background(), 30*time.Second)
 	}

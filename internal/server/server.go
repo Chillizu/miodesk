@@ -508,8 +508,7 @@ func (s *Server) AccessMode() AccessMode { return s.auth.Mode() }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// The current MCP HTTP protocol (2026-07-28) is sessionless. JSON responses
-	// also keep the endpoint compatible with free quick tunnels that do not
-	// support server-sent events; clients still advertise both accepted media
+	// keep the endpoint usable through HTTP proxies; clients still advertise both accepted media
 	// types as required by Streamable HTTP.
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp }, &mcp.StreamableHTTPOptions{
 		Stateless:                  true,

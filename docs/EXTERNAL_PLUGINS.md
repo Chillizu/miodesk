@@ -9,10 +9,10 @@ miodesk Core can host opt-in, independent MCP plugins over stdio without embeddi
 - Every plugin needs a private JSON manifest; the manifest must name an **absolute executable path** and an explicit per-tool grant.
 - The manifest directory must be a real directory and not writable by group/others; each manifest must be a real regular file and not writable by group/others. Keep both owner-only (0700 directory, 0600 files) as best practice.
 - No shell is used. Only `HOME`, `USER`, `PATH`, `LANG` and XDG directory environment values are inherited. Sensitive Core keys and tunnel credentials are not injected.
-- Each declared plugin tool appears as `<id>__<tool_name>` in the Core's tool catalog; undeclared tools are not exported. `plugins_status` lists active plugin IDs and exported tools without command lines or secrets.
+- Each declared plugin tool appears as `<id>__<tool_name>` in the Core's tool catalog; undeclared tools are not exported. `plugins_status` lists plugin IDs, exported tools and transport state (connected/disconnected) without command lines or secrets.
 - Write authorization comes from the trusted manifest and the operator's `plugins.allow_writes` gate, never from third-party annotations. A tool granted `read` must **also** advertise `readOnlyHint: true`; this hint can veto exposure but can never authorize a write. Even read-only tools are code running in the Core OS user: **this is not an OS sandbox**. Only install code you trust.
-- MCP tool calls have a 90 s timeout and bounded payload/result sizes; startup/discovery is bounded and errors are isolated so Core can still start.
-- Plugin process lifecycle is tied to the Core instance; stdio is shut down when the Core exits. Plugin registration is currently startup-only: changes require a controlled Core restart, not a live reload.
+- MCP tool calls have a 90 s timeout and bounded payload/result sizes; startup/discovery uses a 6 s per-plugin and 20 s shared context budget (excluding process cleanup), and failures do not prevent Core startup.
+- Plugin process lifecycle is tied to the Core instance; stdio is shut down when the Core exits. Plugin registration is currently startup-only: changes require a controlled Core restart, not a live reload. A disconnected plugin fails fast and requires a controlled restart; no write calls are automatically retried. Transport state does not certify application-level health.
 - The existing OpenAI Secure MCP Tunnel continues to forward the same Core server; no separate public port or external tunnel is required for plugins.
 
 ## Config
